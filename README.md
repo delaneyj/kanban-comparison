@@ -1,10 +1,10 @@
 # Framework Performance Comparison
 
-A comprehensive performance comparison of 10 modern web frameworks, measuring real-world bundle sizes and runtime performance using identical Kanban board implementations.
+A comprehensive performance comparison of 11 modern web frameworks, measuring real-world bundle sizes and runtime performance using identical Kanban board implementations.
 
 ## Overview
 
-This project implements the same Kanban board application in 10 different frameworks to provide fair, reproducible performance comparisons. All implementations share identical functionality, database schema, and UI framework (Tailwind CSS + DaisyUI).
+This project implements the same Kanban board application in 11 different frameworks to provide fair, reproducible performance comparisons. All implementations share identical functionality, database schema, and UI framework (Tailwind CSS + DaisyUI).
 
 ## Frameworks Compared
 
@@ -18,6 +18,7 @@ This project implements the same Kanban board application in 10 different framew
 8. **SvelteKit** (Svelte 5)
 9. **Qwik City** (Resumability-based)
 10. **Astro + HTMX** (MPA approach)
+11. **Datastar + Go** (Hypermedia Framework)
 
 ## Key Results
 

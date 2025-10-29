@@ -1,0 +1,6 @@
+bin/*
+*_templ.go
+sql/zz
+.task
+*.log
+data

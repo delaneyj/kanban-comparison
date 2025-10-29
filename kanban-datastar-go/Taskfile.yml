@@ -1,0 +1,56 @@
+version: "3"
+
+interval: 100ms
+
+vars:
+  TAILWIND_BIN: npx tailwindcss@3
+
+includes: {}
+
+tasks:
+  tools:
+    desc: Add tool dependencies (sqlc, templ, zombiezen plugin)
+    cmds:
+      - go get -tool github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+      - go get -tool github.com/a-h/templ/cmd/templ@latest
+      - go get golang.org/x/tools/cmd/goimports@latest
+      - go get github.com/delaneyj/toolbelt/sqlc-gen-zombiezen@latest
+      - go install github.com/delaneyj/toolbelt/sqlc-gen-zombiezen@latest
+
+  sqlc:
+    desc: Generate sqlc query helpers
+    dir: sql
+    sources:
+      - ./**/*.sql
+    generates:
+      - zz/*.go
+    cmds:
+      - ./generate.sh
+
+  templ:
+    desc: Generate templ components
+    sources:
+      - web/**/*.templ
+    generates:
+      - web/*_templ.go
+    env:
+      TEMPL_EXPERIMENT: rawgo
+    cmds:
+      - go tool templ generate ./web
+      - gofmt -w ./web
+
+  site:
+    desc: Run generators and compile Go binary
+    deps:
+      - templ
+      - sqlc
+    cmds:
+      - go mod tidy
+      - go build -o ./bin/kanban ./cmd/kanban/main.go
+      - ./bin/kanban
+
+  default:
+    desc: Run full build pipeline
+    deps:
+      - site
+    silent: true
