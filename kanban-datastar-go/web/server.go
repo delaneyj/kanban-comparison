@@ -23,6 +23,15 @@ func RunBlocking(ctx context.Context, db *toolbelt.Database, port int) error {
 
 	r.Handle("/static/*", StaticHandler())
 
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		HandleHome(w, r, db)
+	})
+
+	r.Get("/board/{id}", func(w http.ResponseWriter, r *http.Request) {
+		boardID := chi.URLParam(r, "id")
+		HandleBoard(w, r, db, boardID)
+	})
+
 	addr := fmt.Sprintf(":%d", port)
 	srv := &http.Server{Addr: addr, Handler: r}
 	go func() {

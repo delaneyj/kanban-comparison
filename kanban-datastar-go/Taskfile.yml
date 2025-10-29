@@ -32,7 +32,7 @@ tasks:
     sources:
       - web/**/*.templ
     generates:
-      - web/*_templ.go
+      - web/**/*_templ.go
     env:
       TEMPL_EXPERIMENT: rawgo
     cmds:

@@ -1,0 +1,313 @@
+package web
+
+import (
+	"fmt"
+	"github.com/delaneyj/kanban-comparison/kanban-datastar-go/sql/zz"
+	"github.com/delaneyj/toolbelt"
+	"github.com/starfederation/datastar-go/datastar"
+	"net/http"
+	"zombiezen.com/go/sqlite"
+)
+
+func HandleBoard(w http.ResponseWriter, r *http.Request, db *toolbelt.Database, boardID string) {
+	var view BoardView
+
+	if err := db.ReadTX(r.Context(), func(tx *sqlite.Conn) error {
+		// Get board
+		board, err := zz.OnceGetBoard(tx, boardID)
+		if err != nil {
+			return fmt.Errorf("get board: %w", err)
+		}
+		if board == nil {
+			return fmt.Errorf("board not found")
+		}
+		view.Board = board
+
+		// Get lists
+		lists, err := zz.OnceListsForBoard(tx, boardID)
+		if err != nil {
+			return fmt.Errorf("get lists: %w", err)
+		}
+
+		// Get cards
+		cards, err := zz.OnceCardsForBoard(tx, boardID)
+		if err != nil {
+			return fmt.Errorf("get cards: %w", err)
+		}
+
+		// Get tags
+		tags, err := zz.OnceTagsForBoard(tx, boardID)
+		if err != nil {
+			return fmt.Errorf("get tags: %w", err)
+		}
+
+		// Get comments
+		comments, err := zz.OnceCommentsForBoard(tx, boardID)
+		if err != nil {
+			return fmt.Errorf("get comments: %w", err)
+		}
+
+		// Get users
+		users, err := zz.OnceListUsers(tx)
+		if err != nil {
+			return fmt.Errorf("get users: %w", err)
+		}
+		view.Users = users
+
+		// Get all tags
+		allTags, err := zz.OnceListTags(tx)
+		if err != nil {
+			return fmt.Errorf("get all tags: %w", err)
+		}
+		view.AllTags = allTags
+
+		// Build maps for aggregation
+		tagsMap := make(map[string][]zz.TagsForBoardRes)
+		for _, t := range tags {
+			tagsMap[t.CardId] = append(tagsMap[t.CardId], t)
+		}
+
+		usersMap := make(map[string]*zz.ListUsersRes)
+		for i := range users {
+			usersMap[users[i].Id] = &users[i]
+		}
+
+		commentsMap := make(map[string][]CommentView)
+		for _, c := range comments {
+			cv := CommentView{
+				Comment: c,
+				User:    usersMap[c.UserId],
+			}
+			commentsMap[c.CardId] = append(commentsMap[c.CardId], cv)
+		}
+
+		cardsMap := make(map[string][]CardView)
+		for _, c := range cards {
+			cardView := CardView{
+				Card:     c,
+				Tags:     tagsMap[c.Id],
+				Comments: commentsMap[c.Id],
+			}
+			cardsMap[c.ListId] = append(cardsMap[c.ListId], cardView)
+		}
+
+		// Build list views
+		for _, l := range lists {
+			listView := ListView{
+				List:  l,
+				Cards: cardsMap[l.Id],
+			}
+			view.Lists = append(view.Lists, listView)
+		}
+
+		return nil
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Check if this is a Datastar SSE request
+	if r.Header.Get("Accept") == "text/event-stream" {
+		sse := datastar.NewSSE(w, r)
+		sse.PatchElementTempl(Board(&view))
+	} else {
+		// Render full page
+		Board(&view).Render(r.Context(), w)
+	}
+}
+
+templ Board(view *BoardView) {
+	@Layout(view.Board.Title + " | Kanban Board") {
+		<div id="app" class="min-h-screen bg-base-300 text-base-content p-4 md:p-8">
+			<main class="w-full max-w-7xl mx-auto p-8 space-y-10 rounded-3xl bg-base-100 dark:bg-base-200 shadow-xl">
+				<!-- Breadcrumbs -->
+				<div class="breadcrumbs text-sm">
+					<ul>
+						<li>
+							<a href="/" class="link link-hover">Boards</a>
+						</li>
+						<li>
+							<span class="text-base-content/60">{ view.Board.Title }</span>
+						</li>
+					</ul>
+				</div>
+				<div class="space-y-8">
+					<!-- Board Overview -->
+					@BoardOverview(view.Board, view.Lists...)
+					<!-- Add Card Button -->
+					<div class="flex justify-start mb-4">
+						<button
+							type="button"
+							class="btn btn-primary"
+							data-on:click="document.getElementById('add-card-modal').showModal()"
+						>
+							Add Card
+						</button>
+					</div>
+					<!-- Card Lists -->
+					@BoardCardsSection(view)
+				</div>
+			</main>
+		</div>
+	}
+}
+
+templ BoardOverview(board *zz.GetBoardRes, lists ...ListView) {
+	<div class="space-y-4">
+		<div class="text-center space-y-2">
+			<h1 class="text-3xl font-bold text-primary">{ board.Title }</h1>
+			if board.Description != "" {
+				<p class="text-base-content/70">{ board.Description }</p>
+			}
+		</div>
+		<!-- TODO: Add charts here -->
+	</div>
+}
+
+templ BoardCardsSection(view *BoardView) {
+	<section
+		id="board-cards-section"
+		class="flex gap-7 overflow-x-auto pb-8"
+		data-board-id={ view.Board.Id }
+	>
+		if len(view.Lists) == 0 {
+			<div class="card bg-base-200 dark:bg-base-300 shadow-xl w-full max-w-md mx-auto">
+				<div class="card-body items-center text-center">
+					<h2 class="card-title text-secondary">No lists yet</h2>
+					<p class="text-base-content/60">
+						Add a list to begin organizing work on this board.
+					</p>
+				</div>
+			</div>
+		} else {
+			for _, listView := range view.Lists {
+				@CardList(listView, view.Board.Id, view.Users...)
+			}
+		}
+	</section>
+}
+
+templ CardList(listView ListView, boardID string, users ...zz.ListUsersRes) {
+	<article
+		class="card bg-base-200 dark:bg-base-300 min-w-[20rem] shadow-xl"
+		data-list-id={ listView.List.Id }
+	>
+		<div class="card-body gap-4">
+			<header class="flex items-center justify-between">
+				<h2 class="card-title text-base-content">{ listView.List.Title }</h2>
+				<div class="badge badge-primary badge-outline badge-lg shadow">
+					{ fmt.Sprintf("%d cards", len(listView.Cards)) }
+				</div>
+			</header>
+			<div
+				class="card-list min-h-[200px] transition-all duration-200 rounded-lg space-y-3"
+				data-drop-zone
+				data-list-id={ listView.List.Id }
+			>
+				if len(listView.Cards) == 0 {
+					<div class="empty-placeholder alert alert-info text-sm" draggable="false">
+						<span>No cards yet</span>
+					</div>
+				} else {
+					for _, cardView := range listView.Cards {
+						@Card(cardView, boardID, users...)
+					}
+				}
+			</div>
+		</div>
+	</article>
+}
+
+templ Card(cardView CardView, boardID string, users ...zz.ListUsersRes) {
+	<article
+		class="card bg-base-100 dark:bg-neutral shadow-lg cursor-grab active:cursor-grabbing transition-all duration-300 ease-in-out"
+		data-card-id={ cardView.Card.Id }
+		data-list-id={ cardView.Card.ListId }
+		draggable="true"
+		data-on:dragstart="$draggedCardId = $event.target.dataset.cardId; $draggedFromListId = $event.target.dataset.listId"
+	>
+		<div class="card-body gap-3 p-4">
+			<div class="flex items-start justify-between gap-2">
+				<h3 class="card-title text-lg text-base-content">{ cardView.Card.Title }</h3>
+				if cardView.Card.Completed {
+					<span class="badge badge-success badge-outline">Done</span>
+				}
+				<button
+					type="button"
+					data-on:click={ fmt.Sprintf("$editCardId = '%s'; document.getElementById('edit-card-modal').showModal()", cardView.Card.Id) }
+					class="btn btn-ghost btn-xs btn-circle"
+				>
+					<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path>
+					</svg>
+				</button>
+			</div>
+			if cardView.Card.AssigneeId != "" {
+				{{ assignee := findUser(users, cardView.Card.AssigneeId) }}
+				<div class="badge badge-outline badge-secondary badge-sm">
+					Assigned to { assigneeName(assignee) }
+				</div>
+			}
+			if cardView.Card.Description != "" {
+				<p class="text-sm text-base-content/70 bg-base-200 dark:bg-base-100 rounded-xl px-3 py-2">
+					{ cardView.Card.Description }
+				</p>
+			}
+			if len(cardView.Tags) > 0 {
+				<div class="flex flex-wrap gap-2.5 rounded-xl px-3 py-2 bg-base-200 dark:bg-base-100">
+					for _, tag := range cardView.Tags {
+						<span
+							class="badge border-0 shadow font-semibold text-white"
+							style={ fmt.Sprintf("background-color: %s;", tag.Color) }
+						>
+							{ tag.Name }
+						</span>
+					}
+				</div>
+			}
+			<!-- Comments section -->
+			<div class="rounded-2xl bg-base-200 dark:bg-base-100 p-3 space-y-2 shadow-inner relative">
+				<div class="flex items-center justify-between">
+					<p class="text-xs font-semibold text-base-content/50">Comments</p>
+					<button
+						type="button"
+						data-on:click={ fmt.Sprintf("$commentCardId = '%s'; document.getElementById('comment-modal-%s').showModal()", cardView.Card.Id, cardView.Card.Id) }
+						class="btn btn-ghost btn-xs btn-circle"
+					>
+						<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+						</svg>
+					</button>
+				</div>
+				if len(cardView.Comments) > 0 {
+					<ul class="space-y-1 text-sm text-base-content/70">
+						for _, commentView := range cardView.Comments {
+							<li>
+								<span class="font-semibold text-base-content">
+									{ commentView.User.Name }:
+								</span>
+								{ " " + commentView.Comment.Text }
+							</li>
+						}
+					</ul>
+				}
+			</div>
+		</div>
+	</article>
+}
+
+func findUser(users []zz.ListUsersRes, userID string) *zz.ListUsersRes {
+	for i := range users {
+		if users[i].Id == userID {
+			return &users[i]
+		}
+	}
+	return nil
+}
+
+func assigneeName(user *zz.ListUsersRes) string {
+	if user == nil {
+		return "Unassigned"
+	}
+	return user.Name
+}

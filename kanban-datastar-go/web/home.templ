@@ -1,0 +1,90 @@
+package web
+
+import (
+	"net/http"
+	"github.com/delaneyj/kanban-comparison/kanban-datastar-go/sql/zz"
+	"github.com/delaneyj/toolbelt"
+	"github.com/starfederation/datastar-go/datastar"
+	"zombiezen.com/go/sqlite"
+)
+
+func HandleHome(w http.ResponseWriter, r *http.Request, db *toolbelt.Database) {
+	var boards []zz.ListBoardsRes
+
+	if err := db.ReadTX(r.Context(), func(tx *sqlite.Conn) error {
+		var err error
+		boards, err = zz.OnceListBoards(tx)
+		return err
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Check if this is a Datastar SSE request
+	if r.Header.Get("Accept") == "text/event-stream" {
+		sse := datastar.NewSSE(w, r)
+		sse.PatchElementTempl(Home(boards...))
+	} else {
+		// Render full page
+		Home(boards...).Render(r.Context(), w)
+	}
+}
+
+templ Home(boards ...zz.ListBoardsRes) {
+	@Layout("Kanban Board") {
+		<div id="app" class="min-h-screen bg-base-300 text-base-content p-4 md:p-8">
+			<main class="w-full max-w-4xl mx-auto p-8 space-y-10 rounded-[2.5rem] bg-base-100 dark:bg-base-200 shadow-xl">
+				<header class="text-center space-y-3">
+					<p class="text-sm uppercase tracking-wide text-secondary">
+						Your workspace
+					</p>
+					<h1 class="text-4xl font-black text-primary">Boards</h1>
+					<p class="text-base text-base-content/60">
+						Choose a board to jump into your Kanban flow.
+					</p>
+				</header>
+				<div class="flex justify-end">
+					<button
+						type="button"
+						class="btn btn-primary"
+						data-on:click="document.getElementById('add-board-modal').showModal()"
+					>
+						Add Board
+					</button>
+				</div>
+				<section id="boards-list" class="grid gap-8 md:grid-cols-2">
+					if len(boards) == 0 {
+						<div class="card bg-base-200 dark:bg-base-300 shadow-xl">
+							<div class="card-body items-center text-center">
+								<h2 class="card-title text-secondary">No boards yet</h2>
+								<p class="text-base-content/60">
+									Create your first board to get started.
+								</p>
+							</div>
+						</div>
+					} else {
+						for _, board := range boards {
+							@BoardCard(board)
+						}
+					}
+				</section>
+			</main>
+		</div>
+	}
+}
+
+templ BoardCard(board zz.ListBoardsRes) {
+	<article class="card bg-base-200 dark:bg-base-300 shadow-xl hover:shadow-2xl transition-shadow">
+		<div class="card-body">
+			<h2 class="card-title text-base-content">{ board.Title }</h2>
+			if board.Description != "" {
+				<p class="text-sm text-base-content/70">{ board.Description }</p>
+			}
+			<div class="card-actions justify-end">
+				<a href={ templ.URL("/board/" + board.Id) } class="btn btn-primary btn-sm">
+					View Board
+				</a>
+			</div>
+		</div>
+	</article>
+}

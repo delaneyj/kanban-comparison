@@ -4,9 +4,11 @@ go 1.24.0
 
 require (
 	github.com/CAFxX/httpcompression v0.0.9
+	github.com/a-h/templ v0.3.960
 	github.com/benbjohnson/hashfs v0.2.2
 	github.com/delaneyj/toolbelt v0.6.0
 	github.com/go-chi/chi/v5 v5.1.0
+	github.com/starfederation/datastar-go v1.0.1
 	zombiezen.com/go/sqlite v1.4.2
 )
 
@@ -14,7 +16,6 @@ require (
 	cel.dev/expr v0.24.0 // indirect
 	filippo.io/edwards25519 v1.1.0 // indirect
 	github.com/a-h/parse v0.0.0-20250122154542-74294addb73e // indirect
-	github.com/a-h/templ v0.3.960 // indirect
 	github.com/andybalholm/brotli v1.2.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
