@@ -69,3 +69,14 @@ SELECT id,
        color
 FROM tags
 ORDER BY name;
+
+-- name: UpdateCardPosition :exec
+UPDATE cards
+SET position = ?
+WHERE id = ?;
+
+-- name: UpdateCardListAndPosition :exec
+UPDATE cards
+SET list_id = ?,
+    position = ?
+WHERE id = ?;

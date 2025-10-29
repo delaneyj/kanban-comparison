@@ -32,6 +32,12 @@ func RunBlocking(ctx context.Context, db *toolbelt.Database, port int) error {
 		HandleBoard(w, r, db, boardID)
 	})
 
+	// Move card between lists
+	r.Post("/api/board/{id}/cards/move", func(w http.ResponseWriter, r *http.Request) {
+		boardID := chi.URLParam(r, "id")
+		HandleMoveCard(w, r, db, boardID)
+	})
+
 	addr := fmt.Sprintf(":%d", port)
 	srv := &http.Server{Addr: addr, Handler: r}
 	go func() {

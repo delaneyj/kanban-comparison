@@ -62,17 +62,17 @@ func HandleBoard(w http.ResponseWriter, r *http.Request, db *toolbelt.Database, 
 		view.AllTags = allTags
 
 		// Build maps for aggregation
-		tagsMap := make(map[string][]zz.TagsForBoardRes)
+		tagsMap := map[string][]zz.TagsForBoardRes{}
 		for _, t := range tags {
 			tagsMap[t.CardId] = append(tagsMap[t.CardId], t)
 		}
 
-		usersMap := make(map[string]*zz.ListUsersRes)
+		usersMap := map[string]*zz.ListUsersRes{}
 		for i := range users {
 			usersMap[users[i].Id] = &users[i]
 		}
 
-		commentsMap := make(map[string][]CommentView)
+		commentsMap := map[string][]CommentView{}
 		for _, c := range comments {
 			cv := CommentView{
 				Comment: c,
@@ -81,7 +81,7 @@ func HandleBoard(w http.ResponseWriter, r *http.Request, db *toolbelt.Database, 
 			commentsMap[c.CardId] = append(commentsMap[c.CardId], cv)
 		}
 
-		cardsMap := make(map[string][]CardView)
+		cardsMap := map[string][]CardView{}
 		for _, c := range cards {
 			cardView := CardView{
 				Card:     c,
@@ -114,6 +114,57 @@ func HandleBoard(w http.ResponseWriter, r *http.Request, db *toolbelt.Database, 
 		// Render full page
 		Board(&view).Render(r.Context(), w)
 	}
+}
+
+func HandleMoveCard(w http.ResponseWriter, r *http.Request, db *toolbelt.Database, boardID string) {
+	type MoveCardSignals struct {
+		DraggedCardID     string `json:"draggedCardId"`
+		DraggedFromListID string `json:"draggedFromListId"`
+		DraggedToListID   string `json:"draggedToListId"`
+	}
+
+	var signals MoveCardSignals
+	if err := datastar.ReadSignals(r, &signals); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Skip if no card is being dragged
+	if signals.DraggedCardID == "" || signals.DraggedToListID == "" {
+		return
+	}
+
+	// Update card's list and position
+	if err := db.WriteTX(r.Context(), func(tx *sqlite.Conn) error {
+		// If moving to a different list, update list_id and position
+		if signals.DraggedFromListID != signals.DraggedToListID {
+			// Get count of cards in target list to set position at end
+			countStmt := tx.Prep(`SELECT COUNT(*) FROM cards WHERE list_id = ?`)
+			countStmt.BindText(1, signals.DraggedToListID)
+			hasRow, err := countStmt.Step()
+			if err != nil {
+				return fmt.Errorf("count cards: %w", err)
+			}
+			var position int64
+			if hasRow {
+				position = countStmt.ColumnInt64(0)
+			}
+			countStmt.Reset()
+
+			return zz.OnceUpdateCardListAndPosition(tx, zz.UpdateCardListAndPositionParams{
+				ListId:   signals.DraggedToListID,
+				Position: position,
+				Id:       signals.DraggedCardID,
+			})
+		}
+		return nil
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Reset drag signals and reload board view via SSE
+	HandleBoard(w, r, db, boardID)
 }
 
 templ Board(view *BoardView) {
@@ -165,10 +216,24 @@ templ BoardOverview(board *zz.GetBoardRes, lists ...ListView) {
 }
 
 templ BoardCardsSection(view *BoardView) {
+	{{
+		draggingMap := map[string]bool{}
+		for _, listView := range view.Lists {
+			draggingMap[listView.List.Id] = false
+		}
+		signals := map[string]interface{}{
+			"draggedCardId":     "",
+			"draggedFromListId": "",
+			"draggedToListId":   "",
+			"dragging":          draggingMap,
+		}
+	}}
 	<section
 		id="board-cards-section"
 		class="flex gap-7 overflow-x-auto pb-8"
 		data-board-id={ view.Board.Id }
+		data-signals={ templ.JSONString(signals) }
+		data-on-signal-patch__debounce_50ms={ fmt.Sprintf("@post('/api/board/%s/cards/move')", view.Board.Id) }
 	>
 		if len(view.Lists) == 0 {
 			<div class="card bg-base-200 dark:bg-base-300 shadow-xl w-full max-w-md mx-auto">
@@ -199,10 +264,20 @@ templ CardList(listView ListView, boardID string, users ...zz.ListUsersRes) {
 					{ fmt.Sprintf("%d cards", len(listView.Cards)) }
 				</div>
 			</header>
+			{{
+				setDrag := fmt.Sprintf("$dragging.%s = ", listView.List.Id)
+				setDragFalse := setDrag + "false"
+				setDragTrue := setDrag + "true"
+				onDrop := fmt.Sprintf("$dragging.%s = false; $draggedToListId = evt.currentTarget.dataset.listId", listView.List.Id)
+			}}
 			<div
 				class="card-list min-h-[200px] transition-all duration-200 rounded-lg space-y-3"
 				data-drop-zone
 				data-list-id={ listView.List.Id }
+				data-on:dragover__prevent={ setDragTrue }
+				data-on:dragleave={ setDragFalse }
+				data-on:drop__prevent={ onDrop }
+				data-class={ fmt.Sprintf("{'ring-4 ring-primary ring-offset-2 bg-primary/5 scale-[1.02]': $dragging.%s}", listView.List.Id) }
 			>
 				if len(listView.Cards) == 0 {
 					<div class="empty-placeholder alert alert-info text-sm" draggable="false">
@@ -224,7 +299,9 @@ templ Card(cardView CardView, boardID string, users ...zz.ListUsersRes) {
 		data-card-id={ cardView.Card.Id }
 		data-list-id={ cardView.Card.ListId }
 		draggable="true"
-		data-on:dragstart="$draggedCardId = $event.target.dataset.cardId; $draggedFromListId = $event.target.dataset.listId"
+		data-on:dragstart="const { cardId, listId } = evt.currentTarget.dataset;
+			$draggedCardId = cardId;
+			$draggedFromListId = listId"
 	>
 		<div class="card-body gap-3 p-4">
 			<div class="flex items-start justify-between gap-2">

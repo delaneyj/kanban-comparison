@@ -41,6 +41,11 @@ tasks:
 
   site:
     desc: Run generators and compile Go binary
+    sources: 
+      - ./**/*.go
+    generates:
+      - ./bin/kanban
+    method: none
     deps:
       - templ
       - sqlc
